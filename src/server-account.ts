@@ -32,6 +32,7 @@ export interface SessionTokenPayload {
 
 const DEFAULT_DATA_DIR = resolve(process.cwd(), '.smd-account-data');
 const DEFAULT_VAULT_FILE = resolve(DEFAULT_DATA_DIR, 'accounts.json');
+const TMP_VAULT_FILE = resolve('/tmp', '.smd-account-data', 'accounts.json');
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
@@ -117,7 +118,7 @@ export function verifySessionToken(
 }
 
 export class SmdAccountVaultStore {
-  private readonly storageFilePath: string | null;
+  private storageFilePath: string | null;
   private readonly sessionSecret: string;
   private accounts: StoredAccountRecord[] = [];
 
@@ -149,12 +150,19 @@ export class SmdAccountVaultStore {
   }
 
   private loadFromDisk(): void {
-    if (!this.storageFilePath || !existsSync(this.storageFilePath)) {
+    const candidatePath =
+      this.storageFilePath && existsSync(this.storageFilePath)
+        ? this.storageFilePath
+        : this.storageFilePath === DEFAULT_VAULT_FILE && existsSync(TMP_VAULT_FILE)
+          ? TMP_VAULT_FILE
+          : null;
+
+    if (!candidatePath) {
       this.accounts = [];
       return;
     }
     try {
-      const raw = readFileSync(this.storageFilePath, 'utf8');
+      const raw = readFileSync(candidatePath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<PersistedAccountFile>;
       this.accounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
     } catch {
@@ -164,15 +172,31 @@ export class SmdAccountVaultStore {
 
   private saveToDisk(): void {
     if (!this.storageFilePath) return;
-    const dir = dirname(this.storageFilePath);
-    if (!existsSync(dir)) {
-      mkdirSync(dir, {recursive: true});
-    }
     const payload: PersistedAccountFile = {
       version: 1,
       accounts: this.accounts,
     };
-    writeFileSync(this.storageFilePath, JSON.stringify(payload), 'utf8');
+    const serialized = JSON.stringify(payload);
+    try {
+      const dir = dirname(this.storageFilePath);
+      if (!existsSync(dir)) {
+        mkdirSync(dir, {recursive: true});
+      }
+      writeFileSync(this.storageFilePath, serialized, 'utf8');
+    } catch {
+      if (this.storageFilePath === DEFAULT_VAULT_FILE) {
+        try {
+          const tmpDir = dirname(TMP_VAULT_FILE);
+          if (!existsSync(tmpDir)) {
+            mkdirSync(tmpDir, {recursive: true});
+          }
+          writeFileSync(TMP_VAULT_FILE, serialized, 'utf8');
+          this.storageFilePath = TMP_VAULT_FILE;
+        } catch {
+          // Ephemeral memory-only fallback if filesystem is completely read-only
+        }
+      }
+    }
   }
 
   authenticateToken(authHeader: string | undefined): SessionTokenPayload | null {

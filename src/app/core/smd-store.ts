@@ -22,6 +22,9 @@ import {
 } from './smd-format';
 import {
   loadVaultFromIndexedDb,
+  loginAccountInIndexedDb,
+  registerAccountInIndexedDb,
+  saveAccountVaultInIndexedDb,
   saveVaultToIndexedDb,
 } from './smd-indexeddb';
 import {
@@ -122,6 +125,7 @@ export class SmdStore {
   readonly accountSyncStatus = signal<AccountSyncStatus>('idle');
   readonly lastSavedAt = signal<string | null>(null);
   private authToken: string | null = null;
+  private accountBackendMode: 'server' | 'indexeddb' = 'server';
 
   readonly activeDisk = computed<SmdDiskArchive | null>(() => {
     const id = this.activeDiskId();
@@ -684,7 +688,11 @@ export class SmdStore {
       // IndexedDB blocked in private contexts; ignore gracefully
     }
 
-    if (this.authToken && this.currentUser()) {
+    const signedUser = this.currentUser();
+    if (
+      signedUser &&
+      (this.accountBackendMode === 'indexeddb' || this.authToken)
+    ) {
       await this.syncDisksToAccount(false);
     }
   }
@@ -699,6 +707,76 @@ export class SmdStore {
     this.showAuthModal.set(false);
   }
 
+  private isJsonResponse(res: Response): boolean {
+    const contentType = res.headers.get('content-type') ?? '';
+    return contentType.toLowerCase().includes('application/json');
+  }
+
+  private isStaticFallbackNeeded(res: Response): boolean {
+    return (
+      res.status === 404 ||
+      res.status === 405 ||
+      res.status === 501 ||
+      !this.isJsonResponse(res)
+    );
+  }
+
+  private async mergeVaultAndSelect(
+    serverDisks: SmdDiskArchive[],
+    serverKeys: LaserKey[],
+  ): Promise<void> {
+    const mergedDiskMap = new Map<string, SmdDiskArchive>();
+    for (const d of this.disks()) {
+      mergedDiskMap.set(d.id, d);
+    }
+    for (const sd of serverDisks) {
+      const localMatch = mergedDiskMap.get(sd.id);
+      if (
+        !localMatch ||
+        new Date(sd.updatedAt).getTime() >=
+          new Date(localMatch.updatedAt).getTime()
+      ) {
+        mergedDiskMap.set(sd.id, sd);
+      }
+    }
+    const mergedDisks = Array.from(mergedDiskMap.values()).sort(
+      (a, b) =>
+        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    );
+
+    const mergedKeyMap = new Map<string, LaserKey>();
+    for (const k of this.laserKeys()) {
+      mergedKeyMap.set(k.fingerprint, k);
+    }
+    for (const sk of serverKeys) {
+      if (!mergedKeyMap.has(sk.fingerprint)) {
+        mergedKeyMap.set(sk.fingerprint, sk);
+      }
+    }
+    const mergedKeys = this.enrichDemoKeyRecovery(
+      Array.from(mergedKeyMap.values()),
+      mergedDisks,
+    );
+
+    this.disks.set(mergedDisks);
+    this.laserKeys.set(mergedKeys);
+
+    const latestUserDisk = mergedDisks.find((d) => !DEMO_UNLOCK_HINTS[d.id]);
+    if (latestUserDisk) {
+      this.activeDiskId.set(latestUserDisk.id);
+      this.selectedFileId.set(
+        this.mountedMap()[latestUserDisk.id]?.decryptedFiles[0]?.id ?? null,
+      );
+    } else if (
+      mergedDisks.length > 0 &&
+      !mergedDisks.some((d) => d.id === this.activeDiskId())
+    ) {
+      this.activeDiskId.set(mergedDisks[0].id);
+    }
+
+    await saveVaultToIndexedDb(mergedDisks, mergedKeys).catch(() => false);
+  }
+
   async registerAccount(params: {
     email: string;
     displayName: string;
@@ -708,32 +786,62 @@ export class SmdStore {
     this.authError.set(null);
     this.authBusy.set(true);
     try {
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(params),
-      });
-      const data = (await res.json()) as {
-        user?: SmdAccountUser;
-        token?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.user || !data.token) {
-        this.authError.set(data.error ?? 'Failed to create account.');
-        return false;
+      let useLocalFallback = false;
+      try {
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(params),
+        });
+
+        if (this.isStaticFallbackNeeded(res)) {
+          useLocalFallback = true;
+        } else {
+          const data = (await res.json()) as {
+            user?: SmdAccountUser;
+            token?: string;
+            error?: string;
+          };
+          if (!res.ok || !data.user || !data.token) {
+            this.authError.set(data.error ?? 'Failed to create account.');
+            return false;
+          }
+
+          this.accountBackendMode = 'server';
+          this.authToken = data.token;
+          this.currentUser.set(data.user);
+          this.showAuthModal.set(false);
+
+          await this.syncDisksToAccount(false);
+          this.noticeMessage.set(
+            `Signed in as ${data.user.displayName}. New and existing disks automatically save to your Account and IndexedDB.`,
+          );
+          return true;
+        }
+      } catch {
+        useLocalFallback = true;
       }
 
-      this.authToken = data.token;
-      this.currentUser.set(data.user);
-      this.showAuthModal.set(false);
+      if (useLocalFallback) {
+        const user = await registerAccountInIndexedDb(params);
+        this.accountBackendMode = 'indexeddb';
+        this.authToken = null;
+        this.currentUser.set(user);
+        this.showAuthModal.set(false);
 
-      await this.syncDisksToAccount(false);
-      this.noticeMessage.set(
-        `Signed in as ${data.user.displayName}. New and existing disks automatically save to your Account and IndexedDB.`,
+        await this.syncDisksToAccount(false);
+        this.noticeMessage.set(
+          `Signed in as ${user.displayName}. Account and disks are saved automatically in IndexedDB.`,
+        );
+        return true;
+      }
+      return false;
+    } catch (err) {
+      this.authError.set(
+        err instanceof Error
+          ? err.message
+          : 'Unable to create account. Please retry.',
       );
-      return true;
-    } catch {
-      this.authError.set('Network error creating account. Please retry.');
       return false;
     } finally {
       this.authBusy.set(false);
@@ -748,97 +856,76 @@ export class SmdStore {
     this.authError.set(null);
     this.authBusy.set(true);
     try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(params),
-      });
-      const data = (await res.json()) as {
-        user?: SmdAccountUser;
-        token?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.user || !data.token) {
-        this.authError.set(data.error ?? 'Invalid email or password.');
-        return false;
-      }
+      let useLocalFallback = false;
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(params),
+        });
 
-      this.authToken = data.token;
-      this.currentUser.set(data.user);
-
-      // Load server-saved disks & merge with local IndexedDB disks
-      const vaultRes = await fetch('/api/account/vault', {
-        headers: {Authorization: `Bearer ${data.token}`},
-      });
-      if (vaultRes.ok) {
-        const vault = (await vaultRes.json()) as {
-          disks?: SmdDiskArchive[];
-          laserKeys?: LaserKey[];
-        };
-        const serverDisks = Array.isArray(vault.disks) ? vault.disks : [];
-        const serverKeys = Array.isArray(vault.laserKeys) ? vault.laserKeys : [];
-
-        const mergedDiskMap = new Map<string, SmdDiskArchive>();
-        for (const d of this.disks()) {
-          mergedDiskMap.set(d.id, d);
-        }
-        for (const sd of serverDisks) {
-          const localMatch = mergedDiskMap.get(sd.id);
-          if (
-            !localMatch ||
-            new Date(sd.updatedAt).getTime() >=
-              new Date(localMatch.updatedAt).getTime()
-          ) {
-            mergedDiskMap.set(sd.id, sd);
+        if (this.isStaticFallbackNeeded(res)) {
+          useLocalFallback = true;
+        } else {
+          const data = (await res.json()) as {
+            user?: SmdAccountUser;
+            token?: string;
+            error?: string;
+          };
+          if (!res.ok || !data.user || !data.token) {
+            this.authError.set(data.error ?? 'Invalid email or password.');
+            return false;
           }
-        }
-        const mergedDisks = Array.from(mergedDiskMap.values()).sort(
-          (a, b) =>
-            new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-        );
 
-        const mergedKeyMap = new Map<string, LaserKey>();
-        for (const k of this.laserKeys()) {
-          mergedKeyMap.set(k.fingerprint, k);
-        }
-        for (const sk of serverKeys) {
-          if (!mergedKeyMap.has(sk.fingerprint)) {
-            mergedKeyMap.set(sk.fingerprint, sk);
+          this.accountBackendMode = 'server';
+          this.authToken = data.token;
+          this.currentUser.set(data.user);
+
+          const vaultRes = await fetch('/api/account/vault', {
+            headers: {Authorization: `Bearer ${data.token}`},
+          });
+          if (vaultRes.ok && this.isJsonResponse(vaultRes)) {
+            const vault = (await vaultRes.json()) as {
+              disks?: SmdDiskArchive[];
+              laserKeys?: LaserKey[];
+            };
+            await this.mergeVaultAndSelect(
+              Array.isArray(vault.disks) ? vault.disks : [],
+              Array.isArray(vault.laserKeys) ? vault.laserKeys : [],
+            );
+            await this.syncDisksToAccount(false);
           }
-        }
-        const mergedKeys = this.enrichDemoKeyRecovery(
-          Array.from(mergedKeyMap.values()),
-          mergedDisks,
-        );
 
-        this.disks.set(mergedDisks);
-        this.laserKeys.set(mergedKeys);
-
-        // Select newest non-demo account disk if present, otherwise keep active disk
-        const latestUserDisk = mergedDisks.find((d) => !DEMO_UNLOCK_HINTS[d.id]);
-        if (latestUserDisk) {
-          this.activeDiskId.set(latestUserDisk.id);
-          this.selectedFileId.set(
-            this.mountedMap()[latestUserDisk.id]?.decryptedFiles[0]?.id ?? null,
+          this.showAuthModal.set(false);
+          this.noticeMessage.set(
+            `Signed in as ${data.user.displayName}. Synced ${this.disks().length} disks across Account and IndexedDB.`,
           );
-        } else if (
-          mergedDisks.length > 0 &&
-          !mergedDisks.some((d) => d.id === this.activeDiskId())
-        ) {
-          this.activeDiskId.set(mergedDisks[0].id);
+          return true;
         }
-
-        await saveVaultToIndexedDb(mergedDisks, mergedKeys).catch(() => false);
-        await this.syncDisksToAccount(false);
+      } catch {
+        useLocalFallback = true;
       }
 
-      this.showAuthModal.set(false);
-      this.noticeMessage.set(
-        `Signed in as ${data.user.displayName}. Synced ${this.disks().length} disks across Account and IndexedDB.`,
+      if (useLocalFallback) {
+        const localAuth = await loginAccountInIndexedDb(params);
+        this.accountBackendMode = 'indexeddb';
+        this.authToken = null;
+        this.currentUser.set(localAuth.user);
+
+        await this.mergeVaultAndSelect(localAuth.disks, localAuth.laserKeys);
+        await this.syncDisksToAccount(false);
+
+        this.showAuthModal.set(false);
+        this.noticeMessage.set(
+          `Signed in as ${localAuth.user.displayName}. Synced ${this.disks().length} disks in IndexedDB Account storage.`,
+        );
+        return true;
+      }
+      return false;
+    } catch (err) {
+      this.authError.set(
+        err instanceof Error ? err.message : 'Unable to sign in. Please retry.',
       );
-      return true;
-    } catch {
-      this.authError.set('Network error signing in. Please retry.');
       return false;
     } finally {
       this.authBusy.set(false);
@@ -847,7 +934,8 @@ export class SmdStore {
 
   async syncDisksToAccount(explicitNotify = true): Promise<boolean> {
     if (!this.isBrowser) return false;
-    if (!this.authToken || !this.currentUser()) {
+    const user = this.currentUser();
+    if (!user) {
       if (explicitNotify) {
         this.openAuthModal();
       }
@@ -855,6 +943,42 @@ export class SmdStore {
     }
 
     this.accountSyncStatus.set('syncing');
+
+    if (this.accountBackendMode === 'indexeddb') {
+      try {
+        const saved = await saveAccountVaultInIndexedDb(
+          user.email,
+          this.disks(),
+          this.laserKeys(),
+        );
+        this.accountSyncStatus.set('synced');
+        this.lastSavedAt.set(saved.updatedAt);
+        if (explicitNotify) {
+          this.noticeMessage.set(
+            `Saved ${saved.savedDiskCount} disks and LaserKeys to ${user.email} (IndexedDB Account).`,
+          );
+        }
+        return true;
+      } catch (err) {
+        this.accountSyncStatus.set('error');
+        if (explicitNotify) {
+          this.errorMessage.set(
+            err instanceof Error
+              ? err.message
+              : 'Failed to save disks to IndexedDB Account.',
+          );
+        }
+        return false;
+      }
+    }
+
+    if (!this.authToken) {
+      if (explicitNotify) {
+        this.openAuthModal();
+      }
+      return false;
+    }
+
     try {
       const res = await fetch('/api/account/vault', {
         method: 'PUT',
@@ -867,6 +991,14 @@ export class SmdStore {
           laserKeys: this.laserKeys(),
         }),
       });
+
+      if (this.isStaticFallbackNeeded(res)) {
+        this.accountSyncStatus.set('error');
+        if (explicitNotify) {
+          this.errorMessage.set('Account API unavailable on static host.');
+        }
+        return false;
+      }
 
       if (res.status === 401) {
         this.authToken = null;
@@ -895,7 +1027,7 @@ export class SmdStore {
       }
       if (explicitNotify) {
         this.noticeMessage.set(
-          `Saved ${data.savedDiskCount ?? this.disks().length} disks and LaserKeys to ${this.currentUser()?.email}.`,
+          `Saved ${data.savedDiskCount ?? this.disks().length} disks and LaserKeys to ${user.email}.`,
         );
       }
       return true;
@@ -910,6 +1042,7 @@ export class SmdStore {
 
   signOutAccount(): void {
     this.authToken = null;
+    this.accountBackendMode = 'server';
     this.currentUser.set(null);
     this.accountSyncStatus.set('idle');
     this.noticeMessage.set(
