@@ -21,10 +21,12 @@ import {
   serializeDiskImage,
 } from './smd-format';
 import {
+  loadActiveAccountSessionFromIndexedDb,
   loadVaultFromIndexedDb,
   loginAccountInIndexedDb,
   registerAccountInIndexedDb,
   saveAccountVaultInIndexedDb,
+  saveActiveAccountSessionInIndexedDb,
   saveVaultToIndexedDb,
 } from './smd-indexeddb';
 import {
@@ -183,6 +185,7 @@ export class SmdStore {
           idbVault.disks[0];
         this.activeDiskId.set(preferred.id);
         await this.tryAutoMountInitialSample(preferred, enrichedKeys);
+        await this.restoreAccountSession();
         this.initialized.set(true);
         return;
       }
@@ -211,16 +214,81 @@ export class SmdStore {
             parsedDisks[0];
           this.activeDiskId.set(preferred.id);
           await this.tryAutoMountInitialSample(preferred, enrichedKeys);
+          await this.restoreAccountSession();
           this.initialized.set(true);
           return;
         }
       }
 
       await this.seedSampleArchiveMedia();
+      await this.restoreAccountSession();
       this.initialized.set(true);
     } catch {
       await this.seedSampleArchiveMedia();
+      await this.restoreAccountSession().catch(() => undefined);
       this.initialized.set(true);
+    }
+  }
+
+  private async restoreAccountSession(): Promise<void> {
+    if (!this.isBrowser) return;
+
+    let tryIndexedDbSession = false;
+    try {
+      const meRes = await fetch('/api/auth/me', {
+        method: 'GET',
+        credentials: 'same-origin',
+      });
+
+      if (this.isStaticFallbackNeeded(meRes)) {
+        tryIndexedDbSession = true;
+      } else if (meRes.ok) {
+        const meData = (await meRes.json()) as {
+          authenticated?: boolean;
+          user?: SmdAccountUser | null;
+        };
+        if (meData.authenticated && meData.user) {
+          this.accountBackendMode = 'server';
+          this.currentUser.set(meData.user);
+
+          const vaultRes = await fetch('/api/account/vault', {
+            method: 'GET',
+            credentials: 'same-origin',
+          });
+          if (vaultRes.ok && this.isJsonResponse(vaultRes)) {
+            const vault = (await vaultRes.json()) as {
+              disks?: SmdDiskArchive[];
+              laserKeys?: LaserKey[];
+            };
+            await this.mergeVaultAndSelect(
+              Array.isArray(vault.disks) ? vault.disks : [],
+              Array.isArray(vault.laserKeys) ? vault.laserKeys : [],
+            );
+            await this.syncDisksToAccount(false);
+          }
+        }
+        return;
+      } else {
+        return;
+      }
+    } catch {
+      tryIndexedDbSession = true;
+    }
+
+    if (tryIndexedDbSession) {
+      try {
+        const localSession = await loadActiveAccountSessionFromIndexedDb();
+        if (!localSession) return;
+        this.accountBackendMode = 'indexeddb';
+        this.currentUser.set(localSession.user);
+        await this.mergeVaultAndSelect(
+          localSession.disks,
+          localSession.laserKeys,
+        );
+        await this.syncDisksToAccount(false);
+      } catch {
+        // Ignore IndexedDB session restore failures cleanly
+      }
     }
   }
 
@@ -688,11 +756,7 @@ export class SmdStore {
       // IndexedDB blocked in private contexts; ignore gracefully
     }
 
-    const signedUser = this.currentUser();
-    if (
-      signedUser &&
-      (this.accountBackendMode === 'indexeddb' || this.authToken)
-    ) {
+    if (this.currentUser()) {
       await this.syncDisksToAccount(false);
     }
   }
@@ -790,6 +854,7 @@ export class SmdStore {
       try {
         const res = await fetch('/api/auth/register', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify(params),
         });
@@ -829,6 +894,7 @@ export class SmdStore {
         this.currentUser.set(user);
         this.showAuthModal.set(false);
 
+        await saveActiveAccountSessionInIndexedDb(user).catch(() => undefined);
         await this.syncDisksToAccount(false);
         this.noticeMessage.set(
           `Signed in as ${user.displayName}. Account and disks are saved automatically in IndexedDB.`,
@@ -860,6 +926,7 @@ export class SmdStore {
       try {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify(params),
         });
@@ -882,6 +949,7 @@ export class SmdStore {
           this.currentUser.set(data.user);
 
           const vaultRes = await fetch('/api/account/vault', {
+            credentials: 'same-origin',
             headers: {Authorization: `Bearer ${data.token}`},
           });
           if (vaultRes.ok && this.isJsonResponse(vaultRes)) {
@@ -912,6 +980,9 @@ export class SmdStore {
         this.authToken = null;
         this.currentUser.set(localAuth.user);
 
+        await saveActiveAccountSessionInIndexedDb(localAuth.user).catch(
+          () => undefined,
+        );
         await this.mergeVaultAndSelect(localAuth.disks, localAuth.laserKeys);
         await this.syncDisksToAccount(false);
 
@@ -972,20 +1043,18 @@ export class SmdStore {
       }
     }
 
-    if (!this.authToken) {
-      if (explicitNotify) {
-        this.openAuthModal();
-      }
-      return false;
-    }
-
     try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (this.authToken) {
+        headers['Authorization'] = `Bearer ${this.authToken}`;
+      }
+
       const res = await fetch('/api/account/vault', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.authToken}`,
-        },
+        credentials: 'same-origin',
+        headers,
         body: JSON.stringify({
           disks: this.disks(),
           laserKeys: this.laserKeys(),
@@ -1045,6 +1114,13 @@ export class SmdStore {
     this.accountBackendMode = 'server';
     this.currentUser.set(null);
     this.accountSyncStatus.set('idle');
+    if (this.isBrowser) {
+      void fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+      }).catch(() => undefined);
+      void saveActiveAccountSessionInIndexedDb(null).catch(() => undefined);
+    }
     this.noticeMessage.set(
       'Signed out of Account. Disks continue saving automatically in IndexedDB.',
     );

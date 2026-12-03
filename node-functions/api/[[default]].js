@@ -4,10 +4,37 @@ import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 
 const VAULT_FILE = resolve('/tmp', '.smd-account-data', 'accounts.json');
+const SECRET_FILE = resolve('/tmp', '.smd-account-data', '.session-secret');
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7;
-const SESSION_SECRET =
-  process.env['SMD_SESSION_SECRET'] || randomBytes(32).toString('hex');
+const SESSION_COOKIE_NAME = 'smd_session';
+
+function loadOrCreateSecret() {
+  if (process.env['SMD_SESSION_SECRET']) {
+    return process.env['SMD_SESSION_SECRET'];
+  }
+  if (existsSync(SECRET_FILE)) {
+    try {
+      const val = readFileSync(SECRET_FILE, 'utf8').trim();
+      if (val.length >= 32) return val;
+    } catch {
+      // fall through
+    }
+  }
+  const fresh = randomBytes(32).toString('hex');
+  try {
+    const dir = dirname(SECRET_FILE);
+    if (!existsSync(dir)) {
+      mkdirSync(dir, {recursive: true});
+    }
+    writeFileSync(SECRET_FILE, fresh, {encoding: 'utf8', mode: 0o600});
+  } catch {
+    // ignore if temp storage is read-only
+  }
+  return fresh;
+}
+
+const SESSION_SECRET = loadOrCreateSecret();
 
 function loadAccounts() {
   if (!existsSync(VAULT_FILE)) return [];
@@ -60,9 +87,20 @@ function signSessionToken(payload) {
   return `${body}.${sig}`;
 }
 
-function verifySessionToken(authHeader) {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice('Bearer '.length).trim();
+function parseCookie(cookieHeader, name) {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    if (part.slice(0, eqIdx).trim() === name) {
+      return decodeURIComponent(part.slice(eqIdx + 1).trim());
+    }
+  }
+  return null;
+}
+
+function verifyTokenString(token) {
+  if (!token) return null;
   const parts = token.split('.');
   if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
   const expectedSig = createHmac('sha256', SESSION_SECRET)
@@ -86,6 +124,32 @@ function verifySessionToken(authHeader) {
   }
 }
 
+function setSessionCookie(req, res, token) {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${60 * 60 * 24 * 7}`,
+  ];
+  if (isHttps) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req, res) {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+  ];
+  if (isHttps) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
 let accounts = loadAccounts();
 
 const app = express();
@@ -102,7 +166,15 @@ app.use((err, _req, res, next) => {
 const router = express.Router();
 
 function requireSession(req, res) {
-  const session = verifySessionToken(req.headers['authorization']);
+  const authHeader = req.headers['authorization'];
+  const bearerToken =
+    authHeader && authHeader.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : null;
+  const cookieToken = parseCookie(req.headers['cookie'], SESSION_COOKIE_NAME);
+  const session =
+    verifyTokenString(bearerToken) || verifyTokenString(cookieToken);
+
   if (!session) {
     res.status(401).json({error: 'Authentication required. Please sign in.'});
     return null;
@@ -160,6 +232,7 @@ router.post('/auth/register', (req, res) => {
 
   const user = {uid, email, displayName, createdAt: now};
   const token = signSessionToken({uid, email, displayName});
+  setSessionCookie(req, res, token);
   res.status(201).json({user, token});
 });
 
@@ -184,13 +257,33 @@ router.post('/auth/login', (req, res) => {
     email: record.email,
     displayName: record.displayName,
   });
+  setSessionCookie(req, res, token);
   res.status(200).json({user, token});
 });
 
+router.post('/auth/logout', (req, res) => {
+  clearSessionCookie(req, res);
+  res.status(200).json({loggedOut: true});
+});
+
 router.get('/auth/me', (req, res) => {
-  const record = requireSession(req, res);
-  if (!record) return;
+  const authHeader = req.headers['authorization'];
+  const bearerToken =
+    authHeader && authHeader.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : null;
+  const cookieToken = parseCookie(req.headers['cookie'], SESSION_COOKIE_NAME);
+  const session =
+    verifyTokenString(bearerToken) || verifyTokenString(cookieToken);
+  const record = session
+    ? accounts.find((a) => a.uid === session.uid)
+    : undefined;
+  if (!record) {
+    res.status(200).json({authenticated: false, user: null});
+    return;
+  }
   res.status(200).json({
+    authenticated: true,
     user: {
       uid: record.uid,
       email: record.email,

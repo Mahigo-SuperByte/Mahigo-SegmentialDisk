@@ -6,7 +6,7 @@ import {
 } from '@angular/ssr/node';
 import express, {NextFunction, Request, Response} from 'express';
 import {join} from 'node:path';
-import {SmdAccountVaultStore} from './server-account';
+import {SMD_SESSION_COOKIE, SmdAccountVaultStore} from './server-account';
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
 
@@ -27,8 +27,43 @@ app.use(
   },
 );
 
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const isHttps =
+    req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const parts = [
+    `${SMD_SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${60 * 60 * 24 * 7}`,
+  ];
+  if (isHttps) {
+    parts.push('Secure');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const isHttps =
+    req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const parts = [
+    `${SMD_SESSION_COOKIE}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+  ];
+  if (isHttps) {
+    parts.push('Secure');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
 function requireAuth(req: Request, res: Response) {
-  const session = accountStore.authenticateToken(req.headers['authorization']);
+  const session = accountStore.authenticateRequest(
+    req.headers['authorization'],
+    req.headers['cookie'],
+  );
   if (!session) {
     res.status(401).json({error: 'Authentication required. Please sign in.'});
     return null;
@@ -50,6 +85,7 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
       displayName,
       password,
     });
+    setSessionCookie(req, res, result.token);
     res.status(201).json(result);
   } catch (err) {
     const msg =
@@ -67,6 +103,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
       typeof body['password'] === 'string' ? body['password'] : '';
 
     const result = accountStore.loginAccount({email, password});
+    setSessionCookie(req, res, result.token);
     res.status(200).json(result);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Sign in failed.';
@@ -74,15 +111,26 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   }
 });
 
+app.post('/api/auth/logout', (req: Request, res: Response) => {
+  clearSessionCookie(req, res);
+  res.status(200).json({loggedOut: true});
+});
+
 app.get('/api/auth/me', (req: Request, res: Response) => {
-  const session = requireAuth(req, res);
-  if (!session) return;
-  const user = accountStore.getProfile(session.uid);
-  if (!user) {
-    res.status(401).json({error: 'Account session is no longer valid.'});
+  const session = accountStore.authenticateRequest(
+    req.headers['authorization'],
+    req.headers['cookie'],
+  );
+  if (!session) {
+    res.status(200).json({authenticated: false, user: null});
     return;
   }
-  res.status(200).json({user});
+  const user = accountStore.getProfile(session.uid);
+  if (!user) {
+    res.status(200).json({authenticated: false, user: null});
+    return;
+  }
+  res.status(200).json({authenticated: true, user});
 });
 
 app.get('/api/account/vault', (req: Request, res: Response) => {

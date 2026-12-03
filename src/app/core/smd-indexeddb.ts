@@ -1,10 +1,11 @@
 import {LaserKey, SmdDiskArchive} from './smd-types';
 
 const DB_NAME = 'mahigo_segmentialdisk_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_DISKS = 'disks';
 const STORE_KEYS = 'laserKeys';
 const STORE_ACCOUNTS = 'accounts';
+const STORE_ACTIVE_SESSION = 'activeSession';
 
 export interface IndexedDbVaultPayload {
   disks: SmdDiskArchive[];
@@ -100,6 +101,9 @@ function openSmdDatabase(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_ACCOUNTS)) {
         db.createObjectStore(STORE_ACCOUNTS, {keyPath: 'email'});
+      }
+      if (!db.objectStoreNames.contains(STORE_ACTIVE_SESSION)) {
+        db.createObjectStore(STORE_ACTIVE_SESSION, {keyPath: 'id'});
       }
     };
 
@@ -359,6 +363,81 @@ export async function saveAccountVaultInIndexedDb(
     });
 
     return {savedDiskCount: updated.disks.length, updatedAt: now};
+  } finally {
+    db?.close();
+  }
+}
+
+interface StoredActiveSession {
+  id: 'current';
+  email: string;
+}
+
+export async function saveActiveAccountSessionInIndexedDb(
+  profile: LocalAccountProfile | null,
+): Promise<void> {
+  if (!isIndexedDbSupported()) return;
+  let db: IDBDatabase | null = null;
+  try {
+    db = await openSmdDatabase();
+    const tx = db.transaction([STORE_ACTIVE_SESSION], 'readwrite');
+    const store = tx.objectStore(STORE_ACTIVE_SESSION);
+    if (profile) {
+      const record: StoredActiveSession = {
+        id: 'current',
+        email: profile.email.trim().toLowerCase(),
+      };
+      store.put(record);
+    } else {
+      store.clear();
+    }
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error ?? new Error('Failed saving IndexedDB active session.'));
+    });
+  } finally {
+    db?.close();
+  }
+}
+
+export async function loadActiveAccountSessionFromIndexedDb(): Promise<{
+  user: LocalAccountProfile;
+  disks: SmdDiskArchive[];
+  laserKeys: LaserKey[];
+} | null> {
+  if (!isIndexedDbSupported()) return null;
+  let db: IDBDatabase | null = null;
+  try {
+    db = await openSmdDatabase();
+    const tx = db.transaction(
+      [STORE_ACTIVE_SESSION, STORE_ACCOUNTS],
+      'readonly',
+    );
+    const active = await getOneFromStore<StoredActiveSession>(
+      tx,
+      STORE_ACTIVE_SESSION,
+      'current',
+    );
+    if (!active?.email) return null;
+
+    const record = await getOneFromStore<StoredLocalAccount>(
+      tx,
+      STORE_ACCOUNTS,
+      active.email,
+    );
+    if (!record) return null;
+
+    return {
+      user: {
+        uid: record.uid,
+        email: record.email,
+        displayName: record.displayName,
+        createdAt: record.createdAt,
+      },
+      disks: Array.isArray(record.disks) ? record.disks : [],
+      laserKeys: Array.isArray(record.laserKeys) ? record.laserKeys : [],
+    };
   } finally {
     db?.close();
   }

@@ -108,4 +108,15 @@ test('SmdAccountVaultStore isolates account disks per user and enforces auth che
   assert.equal(store.getAccountVault(alice.user.uid).disks.length, 1);
   assert.equal(store.deleteAccountDisk(alice.user.uid, 'disk-alice-1'), true);
   assert.equal(store.getAccountVault(alice.user.uid).disks.length, 0);
+
+  const cookieSession = store.authenticateRequest(
+    undefined,
+    `other=1; smd_session=${encodeURIComponent(loginOk.token)}; theme=light`,
+  );
+  assert.equal(cookieSession?.uid, alice.user.uid);
+  assert.equal(
+    store.authenticateRequest(undefined, 'smd_session=tampered.token'),
+    null,
+  );
 });
+

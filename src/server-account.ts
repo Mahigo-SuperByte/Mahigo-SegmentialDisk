@@ -35,6 +35,24 @@ const DEFAULT_VAULT_FILE = resolve(DEFAULT_DATA_DIR, 'accounts.json');
 const TMP_VAULT_FILE = resolve('/tmp', '.smd-account-data', 'accounts.json');
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+export const SMD_SESSION_COOKIE = 'smd_session';
+
+export function parseCookieValue(
+  cookieHeader: string | undefined,
+  name: string,
+): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === name) {
+      return decodeURIComponent(part.slice(eqIdx + 1).trim());
+    }
+  }
+  return null;
+}
 
 export function createPasswordHash(password: string): {
   saltHex: string;
@@ -146,7 +164,41 @@ export class SmdAccountVaultStore {
     this.sessionSecret =
       options?.sessionSecret ||
       process.env['SMD_SESSION_SECRET'] ||
-      randomBytes(32).toString('hex');
+      this.loadOrCreateRuntimeSecret();
+  }
+
+  private loadOrCreateRuntimeSecret(): string {
+    if (!this.storageFilePath) {
+      return randomBytes(32).toString('hex');
+    }
+    const candidates = [
+      resolve(dirname(this.storageFilePath), '.session-secret'),
+      resolve(dirname(TMP_VAULT_FILE), '.session-secret'),
+    ];
+    for (const secretPath of candidates) {
+      if (existsSync(secretPath)) {
+        try {
+          const val = readFileSync(secretPath, 'utf8').trim();
+          if (val.length >= 32) return val;
+        } catch {
+          // try next candidate
+        }
+      }
+    }
+    const fresh = randomBytes(32).toString('hex');
+    for (const secretPath of candidates) {
+      try {
+        const dir = dirname(secretPath);
+        if (!existsSync(dir)) {
+          mkdirSync(dir, {recursive: true});
+        }
+        writeFileSync(secretPath, fresh, {encoding: 'utf8', mode: 0o600});
+        return fresh;
+      } catch {
+        // try next writable location
+      }
+    }
+    return fresh;
   }
 
   private loadFromDisk(): void {
@@ -205,6 +257,20 @@ export class SmdAccountVaultStore {
     }
     const token = authHeader.slice('Bearer '.length).trim();
     const payload = verifySessionToken(token, this.sessionSecret);
+    if (!payload) return null;
+    const exists = this.accounts.some((a) => a.uid === payload.uid);
+    return exists ? payload : null;
+  }
+
+  authenticateRequest(
+    authHeader: string | undefined,
+    cookieHeader: string | undefined,
+  ): SessionTokenPayload | null {
+    const bearer = this.authenticateToken(authHeader);
+    if (bearer) return bearer;
+    const cookieToken = parseCookieValue(cookieHeader, SMD_SESSION_COOKIE);
+    if (!cookieToken) return null;
+    const payload = verifySessionToken(cookieToken, this.sessionSecret);
     if (!payload) return null;
     const exists = this.accounts.some((a) => a.uid === payload.uid);
     return exists ? payload : null;
