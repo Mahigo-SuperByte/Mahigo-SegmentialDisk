@@ -1,0 +1,6 @@
+{
+  "name": "Mahigo SegmentialDisk",
+  "description": "Multi-layered holographic optical archive and disk mastering workbench for Mahigo SegmentialDisk (SmD) formats with LaserKey decryption and microscopic pit binary inspection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

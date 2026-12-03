@@ -1,0 +1,609 @@
+<div class="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+  <!-- 3-Zone Top Bar Contract -->
+  <header class="bg-white border-b border-slate-200 px-4 sm:px-8 h-16 flex items-center justify-between gap-8 sticky top-0 z-30">
+    <!-- Zone 1: Single-element Brand Wordmark -->
+    <a
+      href="#top"
+      (click)="$event.preventDefault(); store.setActiveView('workbench')"
+      class="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+    >
+      <app-smd-logo variant="SmD" [size]="38" />
+      <span>Mahigo SegmentialDisk</span>
+    </a>
+
+    <!-- Zone 2: Clean Single-Line Navigation Links -->
+    <nav class="hidden md:flex items-center gap-7 text-sm font-medium" aria-label="Primary navigation">
+      <button
+        type="button"
+        (click)="store.setActiveView('workbench')"
+        [class]="
+          store.activeView() === 'workbench'
+            ? 'text-sky-700 border-b-2 border-sky-600 py-5 whitespace-nowrap shrink-0 cursor-pointer'
+            : 'text-slate-600 hover:text-slate-900 py-5 border-b-2 border-transparent whitespace-nowrap shrink-0 cursor-pointer'
+        "
+      >
+        Workbench
+      </button>
+      <button
+        type="button"
+        (click)="store.setActiveView('vault')"
+        [class]="
+          store.activeView() === 'vault'
+            ? 'text-sky-700 border-b-2 border-sky-600 py-5 whitespace-nowrap shrink-0 cursor-pointer'
+            : 'text-slate-600 hover:text-slate-900 py-5 border-b-2 border-transparent whitespace-nowrap shrink-0 cursor-pointer'
+        "
+      >
+        LaserKey Vault
+      </button>
+      <button
+        type="button"
+        (click)="store.setActiveView('specs')"
+        [class]="
+          store.activeView() === 'specs'
+            ? 'text-sky-700 border-b-2 border-sky-600 py-5 whitespace-nowrap shrink-0 cursor-pointer'
+            : 'text-slate-600 hover:text-slate-900 py-5 border-b-2 border-transparent whitespace-nowrap shrink-0 cursor-pointer'
+        "
+      >
+        Format Specs
+      </button>
+    </nav>
+
+    <!-- Zone 3: Account Action + Primary Action -->
+    <div class="flex items-center gap-2.5 shrink-0">
+      @if (store.currentUser(); as user) {
+        <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg whitespace-nowrap">
+          <mat-icon class="!text-[16px] !w-[16px] !h-[16px] text-emerald-700">account_circle</mat-icon>
+          <span>{{ user.displayName }}</span>
+        </div>
+        <button
+          type="button"
+          (click)="store.signOutAccount()"
+          class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">logout</mat-icon>
+          <span>Sign Out</span>
+        </button>
+      } @else {
+        <button
+          type="button"
+          (click)="store.openAuthModal()"
+          class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">login</mat-icon>
+          <span>Sign In</span>
+        </button>
+      }
+
+      <button
+        type="button"
+        (click)="showCreateModal.set(true)"
+        class="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-sky-600 hover:bg-sky-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+      >
+        <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">add_circle_outline</mat-icon>
+        <span>Create Disk</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Mobile Nav Row -->
+  <nav
+    class="md:hidden bg-white border-b border-slate-200 px-4 flex items-center gap-4 overflow-x-auto text-xs font-medium"
+    aria-label="Mobile navigation"
+  >
+    <button
+      type="button"
+      (click)="store.setActiveView('workbench')"
+      [class]="store.activeView() === 'workbench' ? 'py-2.5 text-sky-700 border-b-2 border-sky-600 whitespace-nowrap' : 'py-2.5 text-slate-600 whitespace-nowrap'"
+    >
+      Workbench
+    </button>
+    <button
+      type="button"
+      (click)="store.setActiveView('vault')"
+      [class]="store.activeView() === 'vault' ? 'py-2.5 text-sky-700 border-b-2 border-sky-600 whitespace-nowrap' : 'py-2.5 text-slate-600 whitespace-nowrap'"
+    >
+      LaserKey Vault
+    </button>
+    <button
+      type="button"
+      (click)="store.setActiveView('specs')"
+      [class]="store.activeView() === 'specs' ? 'py-2.5 text-sky-700 border-b-2 border-sky-600 whitespace-nowrap' : 'py-2.5 text-slate-600 whitespace-nowrap'"
+    >
+      Format Specs
+    </button>
+  </nav>
+
+  <!-- Global Notice / Error Strip -->
+  @if (store.noticeMessage(); as notice) {
+    <div class="bg-sky-50 border-b border-sky-200 px-4 sm:px-8 py-2.5 text-xs text-sky-900 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-2">
+        <mat-icon class="!text-[16px] !w-[16px] !h-[16px] text-sky-700">info</mat-icon>
+        <span>{{ notice }}</span>
+      </div>
+      <button
+        type="button"
+        (click)="store.clearMessages()"
+        aria-label="Dismiss notification"
+        class="text-sky-700 hover:text-sky-900 cursor-pointer"
+      >
+        <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">close</mat-icon>
+      </button>
+    </div>
+  }
+
+  <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-8 py-6">
+    @if (store.activeView() === 'workbench') {
+      <div class="flex flex-col lg:flex-row gap-6 items-start">
+        <!-- Left Disk Library Sidebar -->
+        <aside class="w-full lg:w-72 shrink-0 bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div class="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+            <h1 class="text-sm font-semibold text-slate-900">Disk Library</h1>
+            <label
+              for="import-disk-file"
+              class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <mat-icon class="!text-[14px] !w-[14px] !h-[14px]">file_open</mat-icon>
+              <span>Mount File</span>
+              <input
+                id="import-disk-file"
+                type="file"
+                accept=".smdx,.smdrw,.smdr,.smdrom,.smdiso,.smdg,.smdbr,.smd,.iso,.img,.json"
+                class="sr-only"
+                (change)="onImportDiskFile($event)"
+              />
+            </label>
+          </div>
+
+          <div class="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 text-xs">
+            @if (store.currentUser(); as user) {
+              <span class="text-emerald-800 font-medium truncate">
+                Account: {{ user.email }} · IndexedDB
+              </span>
+              <button
+                type="button"
+                (click)="store.syncDisksToAccount(true)"
+                class="text-sky-700 hover:text-sky-900 font-medium shrink-0 cursor-pointer"
+              >
+                Sync Account
+              </button>
+            } @else {
+              <span class="text-slate-600 truncate">
+                Auto-saving in IndexedDB
+              </span>
+              <button
+                type="button"
+                (click)="store.openAuthModal()"
+                class="text-sky-700 hover:text-sky-900 font-medium shrink-0 cursor-pointer"
+              >
+                Sign In
+              </button>
+            }
+          </div>
+
+          <div class="divide-y divide-slate-200" role="list" aria-label="SegmentialDisk volumes">
+            @for (disk of store.disks(); track disk.id) {
+              <button
+                type="button"
+                (click)="selectDiskAndResetView(disk.id)"
+                [class]="
+                  store.activeDiskId() === disk.id
+                    ? 'w-full text-left px-4 py-3.5 bg-sky-50/70 hover:bg-sky-50 transition-colors cursor-pointer'
+                    : 'w-full text-left px-4 py-3.5 bg-white hover:bg-slate-50 transition-colors cursor-pointer'
+                "
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-mono font-medium text-slate-700">
+                    {{ disk.subBrand }} · {{ disk.extension }}
+                  </span>
+                  @if (isDiskMounted(disk.id)) {
+                    <span class="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+                      <mat-icon class="!text-[14px] !w-[14px] !h-[14px]">lock_open</mat-icon>
+                      <span>Mounted</span>
+                    </span>
+                  } @else {
+                    <span class="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
+                      <mat-icon class="!text-[14px] !w-[14px] !h-[14px]">lock</mat-icon>
+                      <span>Locked</span>
+                    </span>
+                  }
+                </div>
+
+                <div class="text-sm font-semibold text-slate-900 mt-1 truncate">
+                  {{ disk.volumeLabel }}
+                </div>
+
+                <div class="flex items-center gap-2 text-xs text-slate-500 mt-1 font-mono tabular-nums">
+                  <span>{{ disk.layers.length }} layers</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{{ disk.files.length }} files</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{{ disk.laserWavelengthNm }}nm</span>
+                </div>
+              </button>
+            }
+          </div>
+        </aside>
+
+        <!-- Main Optical & Archive Stage -->
+        <div class="flex-1 min-w-0 w-full space-y-5">
+          @if (store.activeDisk(); as disk) {
+            <!-- Active Disk Toolbar -->
+            <section class="bg-white border border-slate-200 rounded-xl p-5">
+              <div class="flex flex-wrap items-start justify-between gap-4">
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span class="font-medium text-slate-900">{{ disk.subBrand }}</span>
+                    <span aria-hidden="true">·</span>
+                    <span class="font-mono">{{ disk.extension }}</span>
+                    <span aria-hidden="true">·</span>
+                    <span class="font-mono">{{ disk.discDiameterCm ?? 12 }}cm</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{{ disk.publisher }}</span>
+                    <span aria-hidden="true">·</span>
+                    <span class="font-mono">{{ disk.requiredKeyId }}</span>
+                  </div>
+                  <h2 class="text-xl font-semibold text-slate-900 mt-1 truncate">
+                    {{ disk.volumeLabel }}
+                  </h2>
+                  <p class="text-xs text-slate-600 mt-1">
+                    {{ disk.subBrand === 'Baby-ray' ? babyRaySubtitle() : disk.description }}
+                  </p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  @if (store.activeSession()) {
+                    @if (store.activeBrandSpec()?.canAppend) {
+                      <button
+                        type="button"
+                        (click)="showAddFileModal.set(true)"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">note_add</mat-icon>
+                        <span>Burn File</span>
+                      </button>
+                    }
+
+                    @if (store.activeBrandSpec()?.unlimitedLayers) {
+                      <button
+                        type="button"
+                        (click)="store.addHolographicLayer(disk.id)"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">layers</mat-icon>
+                        <span>Stack Layer</span>
+                      </button>
+                    }
+
+                    @if (!store.activeBrandSpec()?.canEdit) {
+                      <button
+                        type="button"
+                        (click)="store.cloneMountedDiskToRewritable(disk.id, 'SmD-RW')"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-sky-700 bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">content_copy</mat-icon>
+                        <span>Clone to SmD-RW</span>
+                      </button>
+                    }
+
+                    <button
+                      type="button"
+                      (click)="store.exportDiskBinary(disk.id)"
+                      class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">save_alt</mat-icon>
+                      <span>Export {{ disk.extension }}</span>
+                    </button>
+
+                      <button
+                        type="button"
+                        (click)="store.lockDisk(disk.id)"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">lock</mat-icon>
+                        <span>Lock Disk</span>
+                      </button>
+                    } @else {
+                      <button
+                        type="button"
+                        (click)="store.exportDiskBinary(disk.id)"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">save_alt</mat-icon>
+                        <span>Export Encrypted {{ disk.extension }}</span>
+                      </button>
+                    }
+
+                    @if (store.isSignedIn()) {
+                      <button
+                        type="button"
+                        (click)="store.syncDisksToAccount(true)"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">cloud_upload</mat-icon>
+                        <span>Save to Account</span>
+                      </button>
+                    } @else {
+                      <button
+                        type="button"
+                        (click)="store.openAuthModal()"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-sky-800 bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">cloud_upload</mat-icon>
+                        <span>Sign In to Save</span>
+                      </button>
+                    }
+                  </div>
+              </div>
+              @if (disk.subBrand === 'Baby-ray') {
+                <div class="mt-4 pt-3.5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                  <span class="text-xs font-medium text-slate-700">
+                    Baby-ray Trilingual Disc Language (JA / BN / EN)
+                  </span>
+                  <div class="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                    <button
+                      type="button"
+                      (click)="store.setBabyRayLanguage('en')"
+                      [class]="
+                        store.babyRayLanguage() === 'en'
+                          ? 'px-3 py-1 text-xs font-medium bg-white text-slate-900 rounded-md shadow-xs cursor-pointer'
+                          : 'px-3 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer'
+                      "
+                    >
+                      English
+                    </button>
+                    <button
+                      type="button"
+                      (click)="store.setBabyRayLanguage('ja')"
+                      [class]="
+                        store.babyRayLanguage() === 'ja'
+                          ? 'px-3 py-1 text-xs font-medium bg-white text-slate-900 rounded-md shadow-xs cursor-pointer'
+                          : 'px-3 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer'
+                      "
+                    >
+                      日本語
+                    </button>
+                    <button
+                      type="button"
+                      (click)="store.setBabyRayLanguage('bn')"
+                      [class]="
+                        store.babyRayLanguage() === 'bn'
+                          ? 'px-3 py-1 text-xs font-medium bg-white text-slate-900 rounded-md shadow-xs cursor-pointer'
+                          : 'px-3 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer'
+                      "
+                    >
+                      বাংলা
+                    </button>
+                  </div>
+                </div>
+              }
+            </section>
+
+            <!-- Optical Disk & Microscopic Pit Canvas -->
+            <app-optical-canvas
+              [disk]="disk"
+              [selectedFile]="store.selectedFile()"
+              [selectedLayer]="store.selectedLayerIndex()"
+              [isLocked]="store.activeSession() === null"
+            />
+
+            <!-- Decrypted Content OR LaserKey Unlock Gate -->
+            @if (store.activeSession(); as session) {
+              @if (store.activeBrandSpec()?.supportsGameExecution) {
+                <div class="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3">
+                  <div class="flex items-center gap-2 text-xs text-slate-600">
+                    <app-smd-logo variant="SmD-G" [size]="34" />
+                    <span class="font-medium text-slate-900">SmD-G 32-Bit Optical Game Runtime</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Sabee Decrypted</span>
+                  </div>
+                  <div class="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                    <button
+                      type="button"
+                      (click)="smdGViewMode.set('console')"
+                      [class]="
+                        smdGViewMode() === 'console'
+                          ? 'px-3 py-1.5 text-xs font-medium bg-white text-slate-900 rounded-md shadow-xs cursor-pointer whitespace-nowrap'
+                          : 'px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer whitespace-nowrap'
+                      "
+                    >
+                      32-Bit x86 Console
+                    </button>
+                    <button
+                      type="button"
+                      (click)="smdGViewMode.set('files')"
+                      [class]="
+                        smdGViewMode() === 'files'
+                          ? 'px-3 py-1.5 text-xs font-medium bg-white text-slate-900 rounded-md shadow-xs cursor-pointer whitespace-nowrap'
+                          : 'px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer whitespace-nowrap'
+                      "
+                    >
+                      Encrypted Sabee Files ({{ session.decryptedFiles.length }})
+                    </button>
+                  </div>
+                </div>
+              }
+
+              @if (store.activeBrandSpec()?.supportsGameExecution && smdGViewMode() === 'console') {
+                <app-game-console [disk]="disk" [files]="session.decryptedFiles" />
+              } @else {
+                <!-- Holographic Layer Filter Strip -->
+                <section class="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      (click)="store.selectLayer('all')"
+                      [class]="
+                        store.selectedLayerIndex() === 'all'
+                          ? 'px-3 py-1.5 text-xs font-medium bg-sky-600 text-white rounded-lg cursor-pointer whitespace-nowrap'
+                          : 'px-3 py-1.5 text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg cursor-pointer whitespace-nowrap'
+                      "
+                    >
+                      All Layers ({{ session.decryptedFiles.length }})
+                    </button>
+
+                    @for (layer of disk.layers; track layer.index) {
+                      <button
+                        type="button"
+                        (click)="store.selectLayer(layer.index)"
+                        [class]="
+                          store.selectedLayerIndex() === layer.index
+                            ? 'px-3 py-1.5 text-xs font-mono font-medium bg-sky-600 text-white rounded-lg cursor-pointer whitespace-nowrap'
+                            : 'px-3 py-1.5 text-xs font-mono font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg cursor-pointer whitespace-nowrap'
+                        "
+                      >
+                        L{{ layer.index }} · {{ layer.depthUm }}um{{ layer.finalized ? ' (Sealed)' : '' }}
+                      </button>
+                    }
+                  </div>
+
+                  <div class="flex items-center gap-3 text-xs text-slate-600 font-mono tabular-nums">
+                    @if (activeLayerObject(); as activeL) {
+                      @if (!activeL.finalized && store.activeBrandSpec()?.canFinalizeLayer) {
+                        <button
+                          type="button"
+                          (click)="store.finalizeLayer(disk.id, activeL.index)"
+                          class="inline-flex items-center gap-1 px-2.5 py-1 font-sans text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-md cursor-pointer"
+                        >
+                          <mat-icon class="!text-[14px] !w-[14px] !h-[14px]">verified_user</mat-icon>
+                          <span>Finalize L{{ activeL.index }}</span>
+                        </button>
+                      }
+                    }
+                    <span>
+                      {{ formatSize(totalMountedBytes()) }} / Unlimited Holographic Capacity
+                    </span>
+                  </div>
+                </div>
+              </section>
+
+              @if (store.errorMessage(); as err) {
+                <div
+                  role="alert"
+                  class="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs"
+                >
+                  <mat-icon class="!text-[16px] !w-[16px] !h-[16px] shrink-0 mt-0.5">
+                    error_outline
+                  </mat-icon>
+                  <span>{{ err }}</span>
+                </div>
+              }
+
+              <!-- File Explorer & Inspector Split -->
+              <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                <!-- File List -->
+                <section class="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
+                  <div class="p-3.5 border-b border-slate-200">
+                    <label for="file-search" class="sr-only">Filter files</label>
+                    <div class="relative">
+                      <mat-icon class="!text-[18px] !w-[18px] !h-[18px] text-slate-400 absolute left-3 top-1/2 -translate-y-1/2">
+                        search
+                      </mat-icon>
+                      <input
+                        id="file-search"
+                        type="search"
+                        [formControl]="searchControl"
+                        (input)="onSearchInput()"
+                        placeholder="Filter encrypted files..."
+                        class="w-full pl-9 pr-3 py-1.5 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+                      />
+                    </div>
+                  </div>
+
+                  @if (filteredFiles().length > 0) {
+                    <div class="divide-y divide-slate-200" role="list" aria-label="Decrypted files">
+                      @for (file of filteredFiles(); track file.id) {
+                        <button
+                          type="button"
+                          (click)="store.selectFile(file.id)"
+                          [class]="
+                            store.selectedFile()?.id === file.id
+                              ? 'w-full text-left px-4 py-3 bg-sky-50/80 hover:bg-sky-50 transition-colors cursor-pointer'
+                              : 'w-full text-left px-4 py-3 bg-white hover:bg-slate-50 transition-colors cursor-pointer'
+                          "
+                        >
+                          <div class="flex items-center justify-between gap-2">
+                            <span class="text-sm font-medium text-slate-900 truncate">
+                              {{ file.name }}
+                            </span>
+                            <span class="text-xs font-mono tabular-nums text-slate-500 shrink-0">
+                              {{ formatSize(file.sizeBytes) }}
+                            </span>
+                          </div>
+                          <div class="flex items-center gap-2 text-xs text-slate-500 mt-1 font-mono">
+                            <span>L{{ file.layerIndex }}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{{ file.pitGeometry.totalBits.toLocaleString() }} pit bits</span>
+                            @if (file.finalized) {
+                              <span aria-hidden="true">·</span>
+                              <span class="text-amber-700 font-sans font-medium">Sealed</span>
+                            }
+                          </div>
+                        </button>
+                      }
+                    </div>
+                  } @else {
+                    <div class="p-8 text-center space-y-3">
+                      <p class="text-sm text-slate-600">
+                        No files stored in this holographic layer selection.
+                      </p>
+                      @if (store.activeBrandSpec()?.canAppend) {
+                        <button
+                          type="button"
+                          (click)="showAddFileModal.set(true)"
+                          class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 rounded-lg cursor-pointer"
+                        >
+                          <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">note_add</mat-icon>
+                          <span>Burn First File</span>
+                        </button>
+                      }
+                    </div>
+                  }
+                </section>
+
+                  <!-- Inspector -->
+                  <div class="lg:col-span-7">
+                    <app-file-inspector
+                      [disk]="disk"
+                      [file]="store.selectedFile()"
+                    />
+                  </div>
+                </div>
+              }
+            } @else {
+              <app-unlock-panel [disk]="disk" />
+            }
+          } @else {
+            <div class="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
+              <h2 class="text-lg font-semibold text-slate-900">
+                Initializing Optical Mastering Console
+              </h2>
+              <p class="text-sm text-slate-600">
+                Loading encrypted Mahigo SegmentialDisk archives and calibrating holographic planes...
+              </p>
+            </div>
+          }
+        </div>
+      </div>
+    } @else if (store.activeView() === 'vault') {
+      <app-key-vault />
+    } @else {
+      <app-format-specs />
+    }
+  </main>
+
+  @if (showCreateModal()) {
+    <app-create-disk-modal (closed)="showCreateModal.set(false)" />
+  }
+
+  @if (showAddFileModal() && store.activeDisk(); as activeDisk) {
+    <app-add-file-modal
+      [disk]="activeDisk"
+      (closed)="showAddFileModal.set(false)"
+    />
+  }
+
+  @if (store.showAuthModal()) {
+    <app-auth-modal />
+  }
+</div>
